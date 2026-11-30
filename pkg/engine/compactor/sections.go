@@ -25,7 +25,7 @@ import (
 
 // prefetchBytes is the prefetch window that each opened index object reads
 // from its start and keeps. Each open object holds a buffer of this full size,
-// even when the object is smaller. The memory of a phase is about
+// even when the object is smaller. The memory of a scan is about
 // prefetchBytes times its open objects.
 const prefetchBytes = 1 * 1024 * 1024
 
@@ -94,11 +94,11 @@ func loadTenantIndexes(ctx context.Context, bucket objstore.Bucket, window time.
 	return out, nil
 }
 
-// indexReadConcurrency is the number of index runs that IndexMerge planning
+// indexReadConcurrency is the number of index runs that planning
 // reads from the bucket at once.
 const indexReadConcurrency = 16
 
-// indexRunRead is what IndexMerge planning needs from the index objects of one
+// indexRunRead is what an IndexMerge job needs from the index objects of one
 // index run.
 type indexRunRead struct {
 	run indexRun
@@ -161,8 +161,8 @@ func readIndexRun(ctx context.Context, bucket objstore.Bucket, tenant string, ru
 //
 // The strings of a decoded postings row point into the buffers of its page.
 // The reader interns the strings of each bound, so a bound does not keep a
-// page alive after the read. Planning holds the bounds of every run of a
-// window at once.
+// page alive after the read. An IndexMerge job holds the bounds of every
+// index that it merges at once.
 type runBoundsReader struct {
 	tenant       string
 	planningUnit string
@@ -425,19 +425,6 @@ func indexLayoutOfRun(ctx context.Context, tenant string, run []openedIndex) (la
 	return layout, hasLayout, nil
 }
 
-// logSectionRefsFor returns one bounded reference per log section in the
-// stats rows of run, and the shard buckets of run.
-//
-// It returns no references and the zero ShardBuckets if run has no stats
-// section for tenant. It returns the errors of [readLogSections].
-func logSectionRefsFor(ctx context.Context, bucket objstore.Bucket, tenant string, run indexRun) ([]v2.Section[logSortPrefix], indexpointers.ShardBuckets, error) {
-	read, err := readLogSections(ctx, bucket, tenant, run)
-	if err != nil || !read.hasLayout {
-		return nil, indexpointers.ShardBuckets{}, err
-	}
-	return read.sections, indexpointers.NewShardBuckets(read.layout.ShardLayout()), nil
-}
-
 // logSectionsRead is what the stats sections of one index run say about the
 // log sections that the run indexes.
 type logSectionsRead struct {
@@ -585,8 +572,8 @@ func (f *logSectionFolder) addSection(ctx context.Context, section *dataobj.Sect
 // add folds stat into the reference of its log section.
 //
 // The decoded strings of stat point into the buffers of a record batch. The
-// plans and the bySection keys keep the label values and object paths for the
-// whole LogMerge phase. Without a copy, they keep every batch in memory.
+// stats cache and the bySection keys keep the label values and object paths
+// across scans. Without a copy, they keep every batch in memory.
 // Interning copies each distinct value once.
 func (f *logSectionFolder) add(stat stats.Stat) {
 	key := f.sortPrefix(stat)
